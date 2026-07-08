@@ -8,8 +8,56 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from datetime import datetime
 
 HAVE_EXIFTOOL = shutil.which("exiftool") is not None
+
+
+def exif_fields(files: list[str]) -> dict[str, dict]:
+    """Map each image path -> {dt, aperture, iso} via one exiftool call.
+    Missing values are None. Returns all-None dicts if exiftool is absent.
+    """
+    result: dict[str, dict] = {
+        f: {"dt": None, "aperture": None, "iso": None} for f in files
+    }
+    if not HAVE_EXIFTOOL or not files:
+        return result
+    out = subprocess.run(
+        [
+            "exiftool",
+            "-DateTimeOriginal",
+            "-Aperture",
+            "-ISO",
+            "-T",
+            "-q",
+            "-d",
+            "%Y-%m-%d %H:%M:%S",
+            *files,
+        ],
+        capture_output=True,
+        text=True,
+    )
+    for f, line in zip(files, out.stdout.splitlines()):
+        parts = line.rstrip("\n").split("\t")
+        if len(parts) < 3:
+            continue
+        d, ap, iso = parts[0], parts[1], parts[2]
+        if d and d != "-":
+            try:
+                result[f]["dt"] = datetime.strptime(d, "%Y-%m-%d %H:%M:%S")
+            except ValueError:
+                pass
+        if ap and ap != "-":
+            try:
+                result[f]["aperture"] = float(ap)
+            except ValueError:
+                pass
+        if iso and iso != "-":
+            try:
+                result[f]["iso"] = int(float(iso.split()[0]))
+            except ValueError:
+                pass
+    return result
 
 
 def iso_map(raws: list[str]) -> dict[str, int]:

@@ -82,6 +82,27 @@ rather than aborting the run.
 Tune them or add your own in [`src/rafinery/grade.py`](src/rafinery/grade.py)
 (`LEVELS`).
 
+## Analyze image quality & lens condition
+
+`rafinery analyze` measures per-image **sharpness** (variance-of-Laplacian,
+global and tiled center/corner) and **haze/contrast** (black-point, dynamic
+range, dark-channel, saturation) — and can detect whether your lens condition
+changed after a suspected event (a smudge, a knock, a cleaning).
+
+```bash
+# per-image metrics to a CSV
+rafinery analyze ~/shoot/jpegs --csv quality.csv
+
+# before/after a suspected lens change, with a corner-crop sheet of suspects
+rafinery analyze ~/shoot/jpegs --split "2024-08-01 14:00" --sheet suspects.jpg
+```
+
+The comparison is built to avoid fooling yourself: it only compares **matched
+apertures**, and it establishes a **control baseline** by splitting the
+before-period in half — so you can see whether the before/after change exceeds
+the normal shot-to-shot wander. The corner-crop sheet is the best way to spot a
+*localized* smudge by eye. Operates on JPEG/PNG/TIFF; `--split` needs exiftool.
+
 ## How it works
 
 See [docs/how-it-works.md](docs/how-it-works.md) for the pipeline details.

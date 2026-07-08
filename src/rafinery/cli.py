@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import sys
 
+from . import analyze as analyze_mod
 from . import grade
 from .develop import develop
 from .preview import build_preview
@@ -58,6 +59,28 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--width", type=int, default=1600, help="preview long edge px")
     _add_common(p)
 
+    a = sub.add_parser(
+        "analyze", help="analyze image quality / detect a lens-condition change"
+    )
+    a.add_argument("src", help="folder of images (JPEG/PNG/TIFF)")
+    a.add_argument("--csv", metavar="PATH", help="write per-image metrics to CSV")
+    a.add_argument(
+        "--split",
+        metavar="DATETIME",
+        help="compare before/after this time, e.g. '2024-08-01 14:00'",
+    )
+    a.add_argument(
+        "--sheet",
+        metavar="PATH",
+        help="with --split: corner-crop contact sheet of top suspects",
+    )
+    a.add_argument(
+        "--top",
+        type=int,
+        default=12,
+        help="number of suspect frames for the sheet (default 12)",
+    )
+
     args = parser.parse_args(argv)
 
     try:
@@ -95,7 +118,31 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(f"wrote {out}")
             return 0
-    except (FileNotFoundError, ValueError) as e:
+
+        if args.cmd == "analyze":
+
+            def scan_progress(i, total, name):
+                print(f"[{i}/{total}] {name}", flush=True)
+
+            report = analyze_mod.run(
+                args.src,
+                csv_path=args.csv,
+                split=args.split,
+                sheet_path=args.sheet,
+                top=args.top,
+                on_progress=scan_progress,
+            )
+            if args.csv:
+                print(f"wrote {args.csv}")
+            if report is not None:
+                print("\n" + analyze_mod.format_report(report))
+            elif not args.csv:
+                print(
+                    "computed metrics for images (use --csv to save, "
+                    "--split to compare before/after)"
+                )
+            return 0
+    except (FileNotFoundError, ValueError, RuntimeError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     return 0
