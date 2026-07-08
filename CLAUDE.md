@@ -24,11 +24,17 @@ a separate output directory.
 
 ## Setup & commands
 
+The development virtualenv lives at **`.venv/`** in the repo root (gitignored).
+Use it directly — `.venv/bin/python`, `.venv/bin/pytest`, `.venv/bin/rafinery` —
+or activate it. If it's missing, recreate it:
+
 ```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -e .                    # or: pip install -r requirements-dev.txt
-pytest -q                           # run tests (no darktable/exiftool needed)
-rafinery --help                     # CLI entry point (rafinery.cli:main)
+python -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt   # pinned runtime deps + pytest
+.venv/bin/pip install --no-deps -e .            # editable install of rafinery
+
+.venv/bin/pytest -q          # run tests (no darktable/exiftool needed)
+.venv/bin/rafinery --help    # CLI entry point (rafinery.cli:main)
 ```
 
 ## Architecture
