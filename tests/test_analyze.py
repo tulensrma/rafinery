@@ -71,10 +71,10 @@ def test_compare_splits_and_ranks():
     assert bp["suspicious"]
 
 
-def _row(i, day, black_point):
+def _row(i, day, black_point, aperture=5.6):
     return {
         "file": f"IMG{i}.jpg",
-        "aperture": 5.6,
+        "aperture": aperture,
         "dt": datetime(2026, 1, day),
         "black_point": black_point,
         "dark_p10": 10.0,
@@ -102,6 +102,20 @@ def test_suspicious_requires_exceeding_control_wander():
     rep2 = analyze.compare(rows2, datetime(2026, 1, 15))
     bp2 = [r for r in rep2["test"][5.6]["rows"] if r["metric"] == "black_point"][0]
     assert bp2["suspicious"]
+
+
+def test_no_control_baseline_means_no_suspicion():
+    # f/5.6 spans the whole before-period; f/2.8 only appears in its late
+    # half, so f/2.8 has no control bucket and can never be flagged — even
+    # with a huge degradation-direction delta. Its deltas are still reported.
+    rows = [_row(i, 1 + i, 5.0) for i in range(8)]  # f/5.6, days 1-8
+    rows += [_row(8 + i, 9 + i, 5.0, aperture=2.8) for i in range(4)]  # days 9-12
+    rows += [_row(12 + i, 20 + i, 50.0, aperture=2.8) for i in range(4)]  # after
+    rep = analyze.compare(rows, datetime(2026, 1, 15))
+    assert 2.8 not in rep["control"]
+    assert 2.8 in rep["test"]
+    bp = [r for r in rep["test"][2.8]["rows"] if r["metric"] == "black_point"][0]
+    assert bp["delta_pct"] > 8 and not bp["suspicious"]
 
 
 def _make_images(tmp_path, n=4):
@@ -134,6 +148,26 @@ def test_split_errors_when_all_images_on_one_side(tmp_path, monkeypatch):
     )
     with pytest.raises(RuntimeError, match="one side"):
         analyze.run(str(tmp_path), split="2027-01-01")
+
+
+def test_split_errors_when_no_aperture_matches_across_split(tmp_path, monkeypatch):
+    _make_images(tmp_path)
+    monkeypatch.setattr(meta, "HAVE_EXIFTOOL", True)
+
+    def fake_exif(files):
+        out = {}
+        for i, f in enumerate(sorted(files)):
+            before = i < 2
+            out[f] = {
+                "dt": datetime(2026, 1 if before else 2, 1),
+                "aperture": 2.8 if before else 8.0,
+                "iso": 200,
+            }
+        return out
+
+    monkeypatch.setattr(meta, "exif_fields", fake_exif)
+    with pytest.raises(RuntimeError, match="no aperture appears on both sides"):
+        analyze.run(str(tmp_path), split="2026-01-15")
 
 
 def test_sheet_rejects_nonpositive_top(tmp_path):

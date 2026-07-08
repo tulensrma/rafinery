@@ -131,8 +131,10 @@ def compare(rows: list[dict], split_dt) -> dict:
     apertures = sorted({round(r["aperture"], 1) for r in dated if r.get("aperture")})
 
     def section(a, b, wander=None):
-        # wander: per-metric |delta%| from the control split at this aperture.
-        # A test delta is only suspicious if it also exceeds that natural wander.
+        # wander: per-metric |delta%| from the control split at this aperture
+        # (test sections only; None means this IS the control section). A test
+        # delta is suspicious only if it exceeds that natural wander — with no
+        # control baseline for a metric, nothing can credibly be flagged.
         out = []
         for m in METRICS:
             ma, mb = _median(a, m), _median(b, m)
@@ -140,8 +142,8 @@ def compare(rows: list[dict], split_dt) -> dict:
                 continue
             dpct = 100.0 * (mb - ma) / abs(ma)
             suspicious = dpct * DEGRADE_DIR[m] > 0 and abs(dpct) > 8
-            if suspicious and wander is not None and m in wander:
-                suspicious = abs(dpct) > wander[m]
+            if suspicious and wander is not None:
+                suspicious = m in wander and abs(dpct) > wander[m]
             out.append(
                 {
                     "metric": m,
@@ -171,10 +173,12 @@ def compare(rows: list[dict], split_dt) -> dict:
             }
         ba, aa = _bucket(before, ap), _bucket(after, ap)
         if ba and aa:
+            # no control bucket at this aperture -> empty wander, so nothing
+            # at this aperture can be flagged (deltas are still reported)
             wander = (
                 {r["metric"]: abs(r["delta_pct"]) for r in ctrl_rows}
                 if ctrl_rows
-                else None
+                else {}
             )
             report["test"][ap] = {
                 "n_a": len(ba),
@@ -278,6 +282,12 @@ def run(
             f"--split {split!r} puts all dated images on one side "
             f"(before={report['n_before']}, after={report['n_after']}); "
             "adjust the split datetime"
+        )
+    if not report["test"]:
+        raise RuntimeError(
+            "--split: no aperture appears on both sides of the split, so "
+            "there is nothing to compare (analyze only compares within "
+            "matched apertures)"
         )
 
     if sheet_path and report["suspects"]:
