@@ -1,0 +1,64 @@
+# === Photos & image output — NEVER commit any image data ===
+# Raw formats (case-insensitive filesystems covered; explicit upper too)
+*.raf
+*.RAF
+*.cr2
+*.CR2
+*.cr3
+*.CR3
+*.nef
+*.NEF
+*.arw
+*.ARW
+*.dng
+*.DNG
+*.orf
+*.ORF
+*.rw2
+*.RW2
+*.xmp
+# Rendered / output formats
+*.jpg
+*.JPG
+*.jpeg
+*.JPEG
+*.png
+*.PNG
+*.tif
+*.tiff
+*.TIF
+*.TIFF
+*.heic
+*.HEIC
+*.webp
+# Common output / sample directories
+out/
+output/
+edited/
+samples/
+previews/
+_pipeline/
+
+# === Python ===
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# === Secrets / local ===
+.env
+.env.*
+!.env.example
+
+# === OS / editor ===
+.DS_Store
+*.swp
+.idea/
+.vscode/

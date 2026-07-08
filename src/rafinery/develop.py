@@ -1,0 +1,91 @@
+"""Batch develop: raw -> darktable base -> punch+denoise grade -> JPEG.
+
+Reads raw files only; writes JPEGs to a separate output directory. One temp
+image at a time (low disk). Resumable (skips existing outputs). Per-file
+failures are counted and skipped, never aborting the whole run.
+"""
+
+from __future__ import annotations
+
+import glob
+import os
+import shutil
+import tempfile
+from collections.abc import Callable
+
+from PIL import Image
+
+from . import dt, grade, meta
+
+RAW_EXTS = (".raf", ".cr2", ".cr3", ".nef", ".arw", ".dng", ".orf", ".rw2")
+
+
+def find_raws(src: str) -> list[str]:
+    """All raw files in `src`, case-insensitive, de-duplicated and sorted."""
+    seen: set[str] = set()
+    for ext in RAW_EXTS:
+        for pat in (ext, ext.upper()):
+            for p in glob.glob(os.path.join(src, "*" + pat)):
+                seen.add(p)
+    return sorted(seen)
+
+
+def develop(
+    src: str,
+    out_dir: str,
+    level: str = "punchy",
+    denoise: bool = True,
+    darktable: str | None = None,
+    on_progress: Callable[[int, int, str, str], None] | None = None,
+) -> dict:
+    """Develop every raw in `src` into `out_dir`. Returns run stats.
+
+    on_progress(index, total, stem, status) is called per file with status in
+    {"done", "skip", "fail"}.
+    """
+    if level not in grade.LEVELS:
+        raise ValueError(f"unknown level {level!r}; choose from {list(grade.LEVELS)}")
+    dtbin = dt.resolve_darktable(darktable)
+    raws = find_raws(src)
+    os.makedirs(out_dir, exist_ok=True)
+    isos = meta.iso_map(raws) if denoise else {}
+    params = grade.LEVELS[level]
+    config_dir = tempfile.mkdtemp(prefix="rafinery-dt-")
+    stats = {"rendered": 0, "skipped": 0, "failed": 0, "total": len(raws)}
+    try:
+        for i, raw in enumerate(raws, 1):
+            stem = os.path.splitext(os.path.basename(raw))[0]
+            out_jpg = os.path.join(out_dir, stem + ".jpg")
+            if os.path.exists(out_jpg):
+                stats["skipped"] += 1
+                if on_progress:
+                    on_progress(i, len(raws), stem, "skip")
+                continue
+            iso = isos.get(raw, 0)
+            ok = False
+            for attempt in range(2):
+                try:
+                    with tempfile.TemporaryDirectory() as td:
+                        base = os.path.join(td, stem + ".png")
+                        dt.render(dtbin, raw, base, config_dir)
+                        img = Image.open(base)
+                        grade.grade(img, params, iso).save(
+                            out_jpg, quality=95, subsampling=0
+                        )
+                    meta.copy_metadata(raw, out_jpg)
+                    ok = True
+                    break
+                except Exception:
+                    if attempt == 0:
+                        continue
+            if ok:
+                stats["rendered"] += 1
+                if on_progress:
+                    on_progress(i, len(raws), stem, "done")
+            else:
+                stats["failed"] += 1
+                if on_progress:
+                    on_progress(i, len(raws), stem, "fail")
+    finally:
+        shutil.rmtree(config_dir, ignore_errors=True)
+    return stats

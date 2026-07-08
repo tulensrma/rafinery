@@ -1,0 +1,4 @@
+# Runtime deps, pinned to versions rafinery is tested against.
+# (Also declared as ranges in pyproject.toml for library installs.)
+numpy==2.4.6
+Pillow==12.0.0
