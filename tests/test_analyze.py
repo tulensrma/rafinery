@@ -3,9 +3,10 @@
 from datetime import datetime
 
 import numpy as np
+import pytest
 from PIL import Image
 
-from rafinery import analyze
+from rafinery import analyze, meta
 
 
 def _write(tmp_path, name, arr):
@@ -68,3 +69,73 @@ def test_compare_splits_and_ranks():
     # black_point rising is flagged suspicious
     bp = [r for r in rep["test"][5.6]["rows"] if r["metric"] == "black_point"][0]
     assert bp["suspicious"]
+
+
+def _row(i, day, black_point):
+    return {
+        "file": f"IMG{i}.jpg",
+        "aperture": 5.6,
+        "dt": datetime(2026, 1, day),
+        "black_point": black_point,
+        "dark_p10": 10.0,
+        "dyn_range": 200.0,
+        "rms_contrast": 60.0,
+        "sat_mean": 0.2,
+        "corner_center_ratio": 0.8,
+        "lap_global": 500.0,
+    }
+
+
+def test_suspicious_requires_exceeding_control_wander():
+    # before-period drifts on its own: early half black_point 5, late half 10
+    # -> control wander for black_point is +100%
+    rows = [_row(i, 1 + i, 5.0 if i < 4 else 10.0) for i in range(8)]
+    # after at 12: +60% vs before median 7.5 — degradation direction and >8%,
+    # but *within* the control's natural wander -> not suspicious
+    rows += [_row(8 + i, 20 + i, 12.0) for i in range(4)]
+    rep = analyze.compare(rows, datetime(2026, 1, 15))
+    bp = [r for r in rep["test"][5.6]["rows"] if r["metric"] == "black_point"][0]
+    assert not bp["suspicious"]
+
+    # after at 40: +433%, clearly beyond the control wander -> suspicious
+    rows2 = rows[:8] + [_row(8 + i, 20 + i, 40.0) for i in range(4)]
+    rep2 = analyze.compare(rows2, datetime(2026, 1, 15))
+    bp2 = [r for r in rep2["test"][5.6]["rows"] if r["metric"] == "black_point"][0]
+    assert bp2["suspicious"]
+
+
+def _make_images(tmp_path, n=4):
+    rng = np.random.default_rng(0)
+    for i in range(n):
+        _write(tmp_path, f"img{i}.jpg", rng.integers(0, 256, (40, 60, 3)))
+
+
+def test_split_errors_when_metadata_missing(tmp_path, monkeypatch):
+    _make_images(tmp_path)
+    monkeypatch.setattr(meta, "HAVE_EXIFTOOL", True)
+    monkeypatch.setattr(
+        meta,
+        "exif_fields",
+        lambda files: {f: {"dt": None, "aperture": None, "iso": None} for f in files},
+    )
+    with pytest.raises(RuntimeError, match="DateTimeOriginal and aperture"):
+        analyze.run(str(tmp_path), split="2026-01-01")
+
+
+def test_split_errors_when_all_images_on_one_side(tmp_path, monkeypatch):
+    _make_images(tmp_path)
+    monkeypatch.setattr(meta, "HAVE_EXIFTOOL", True)
+    monkeypatch.setattr(
+        meta,
+        "exif_fields",
+        lambda files: {
+            f: {"dt": datetime(2026, 1, 1), "aperture": 5.6, "iso": 200} for f in files
+        },
+    )
+    with pytest.raises(RuntimeError, match="one side"):
+        analyze.run(str(tmp_path), split="2027-01-01")
+
+
+def test_sheet_rejects_nonpositive_top(tmp_path):
+    with pytest.raises(ValueError, match="top must be at least 1"):
+        analyze.run(str(tmp_path), split="2026-01-01", sheet_path="s.jpg", top=0)

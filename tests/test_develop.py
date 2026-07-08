@@ -1,0 +1,57 @@
+"""Tests for the develop batch orchestrator, with darktable stubbed out.
+
+dt.render is replaced by a fake that writes a small PNG, so these run
+without darktable or exiftool installed.
+"""
+
+import glob
+import os
+
+from PIL import Image
+
+from rafinery import develop as develop_mod
+from rafinery import dt, meta
+
+
+def _fake_render(dtbin, raw, base, config_dir):
+    Image.new("RGB", (32, 24), (120, 90, 60)).save(base)
+
+
+def _setup(tmp_path, monkeypatch, n_raws=2):
+    src = tmp_path / "raws"
+    out = tmp_path / "out"
+    src.mkdir()
+    for i in range(n_raws):
+        (src / f"IMG{i}.RAF").write_bytes(b"raw")
+    monkeypatch.setattr(dt, "resolve_darktable", lambda p=None: "darktable-cli")
+    monkeypatch.setattr(dt, "render", _fake_render)
+    return str(src), str(out)
+
+
+def test_develop_renders_and_leaves_no_temp_files(tmp_path, monkeypatch):
+    src, out = _setup(tmp_path, monkeypatch)
+    stats = develop_mod.develop(src, out, denoise=False)
+    assert stats == {"rendered": 2, "skipped": 0, "failed": 0, "total": 2}
+    assert sorted(os.listdir(out)) == ["IMG0.jpg", "IMG1.jpg"]
+    assert not glob.glob(os.path.join(out, "*.part.jpg"))
+
+
+def test_develop_skips_existing_outputs(tmp_path, monkeypatch):
+    src, out = _setup(tmp_path, monkeypatch)
+    os.makedirs(out)
+    Image.new("RGB", (8, 8)).save(os.path.join(out, "IMG0.jpg"))
+    stats = develop_mod.develop(src, out, denoise=False)
+    assert stats["skipped"] == 1 and stats["rendered"] == 1
+
+
+def test_failed_file_leaves_no_partial_output(tmp_path, monkeypatch):
+    src, out = _setup(tmp_path, monkeypatch, n_raws=1)
+
+    def boom(raw, jpg):
+        raise OSError("exiftool exploded")
+
+    monkeypatch.setattr(meta, "copy_metadata", boom)
+    stats = develop_mod.develop(src, out, denoise=False)
+    assert stats["failed"] == 1 and stats["rendered"] == 0
+    # neither a final JPEG nor a stray temp file: the raw stays retryable
+    assert os.listdir(out) == []

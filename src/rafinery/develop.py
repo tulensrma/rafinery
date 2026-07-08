@@ -1,8 +1,10 @@
 """Batch develop: raw -> darktable base -> punch+denoise grade -> JPEG.
 
 Reads raw files only; writes JPEGs to a separate output directory. One temp
-image at a time (low disk). Resumable (skips existing outputs). Per-file
-failures are counted and skipped, never aborting the whole run.
+image at a time (low disk). Resumable (skips existing outputs); outputs are
+written atomically (temp name, renamed after save + metadata stamp), so a
+partial file from an interrupted run is never mistaken for a finished one.
+Per-file failures are counted and skipped, never aborting the whole run.
 """
 
 from __future__ import annotations
@@ -62,6 +64,10 @@ def develop(
                     on_progress(i, len(raws), stem, "skip")
                 continue
             iso = isos.get(raw, 0)
+            # Write to a temp name and rename only after the save *and* the
+            # metadata stamp succeed, so an interrupted run never leaves a
+            # partial JPEG that a resume would skip as complete.
+            part = os.path.join(out_dir, stem + ".part.jpg")
             ok = False
             for attempt in range(2):
                 try:
@@ -70,14 +76,17 @@ def develop(
                         dt.render(dtbin, raw, base, config_dir)
                         img = Image.open(base)
                         grade.grade(img, params, iso).save(
-                            out_jpg, quality=95, subsampling=0
+                            part, quality=95, subsampling=0
                         )
-                    meta.copy_metadata(raw, out_jpg)
+                    meta.copy_metadata(raw, part)
+                    os.replace(part, out_jpg)
                     ok = True
                     break
                 except Exception:
                     if attempt == 0:
                         continue
+            if not ok and os.path.exists(part):
+                os.remove(part)
             if ok:
                 stats["rendered"] += 1
                 if on_progress:

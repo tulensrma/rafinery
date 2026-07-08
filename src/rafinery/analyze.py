@@ -130,7 +130,9 @@ def compare(rows: list[dict], split_dt) -> dict:
 
     apertures = sorted({round(r["aperture"], 1) for r in dated if r.get("aperture")})
 
-    def section(a, b):
+    def section(a, b, wander=None):
+        # wander: per-metric |delta%| from the control split at this aperture.
+        # A test delta is only suspicious if it also exceeds that natural wander.
         out = []
         for m in METRICS:
             ma, mb = _median(a, m), _median(b, m)
@@ -138,6 +140,8 @@ def compare(rows: list[dict], split_dt) -> dict:
                 continue
             dpct = 100.0 * (mb - ma) / abs(ma)
             suspicious = dpct * DEGRADE_DIR[m] > 0 and abs(dpct) > 8
+            if suspicious and wander is not None and m in wander:
+                suspicious = abs(dpct) > wander[m]
             out.append(
                 {
                     "metric": m,
@@ -157,18 +161,25 @@ def compare(rows: list[dict], split_dt) -> dict:
     }
     for ap in apertures:
         cb = [_bucket(control[0], ap), _bucket(control[1], ap)]
+        ctrl_rows = None
         if cb[0] and cb[1]:
+            ctrl_rows = section(cb[0], cb[1])
             report["control"][ap] = {
                 "n_a": len(cb[0]),
                 "n_b": len(cb[1]),
-                "rows": section(cb[0], cb[1]),
+                "rows": ctrl_rows,
             }
         ba, aa = _bucket(before, ap), _bucket(after, ap)
         if ba and aa:
+            wander = (
+                {r["metric"]: abs(r["delta_pct"]) for r in ctrl_rows}
+                if ctrl_rows
+                else None
+            )
             report["test"][ap] = {
                 "n_a": len(ba),
                 "n_b": len(aa),
-                "rows": section(ba, aa),
+                "rows": section(ba, aa, wander),
             }
 
     # rank suspicious AFTER frames vs aperture-matched before (z-score sum)
@@ -227,6 +238,8 @@ def run(
     """Compute metrics for all images in `src`; optionally write a CSV, and if
     `split` is given, build a before/after comparison (and a corner-crop sheet
     of the top suspects). Returns the comparison report, or None if no split."""
+    if sheet_path and top < 1:
+        raise ValueError(f"top must be at least 1 (got {top})")
     files = find_images(src)
     if not files:
         raise FileNotFoundError(f"no images found in {src}")
@@ -254,7 +267,18 @@ def run(
     ex = meta.exif_fields([r["path"] for r in rows])
     for r in rows:
         r.update(ex[r["path"]])
+    if not any(r.get("dt") is not None and r.get("aperture") for r in rows):
+        raise RuntimeError(
+            "--split: no images had both DateTimeOriginal and aperture "
+            "metadata, so a before/after comparison is not possible"
+        )
     report = compare(rows, parse_split(split))
+    if not report["n_before"] or not report["n_after"]:
+        raise RuntimeError(
+            f"--split {split!r} puts all dated images on one side "
+            f"(before={report['n_before']}, after={report['n_after']}); "
+            "adjust the split datetime"
+        )
 
     if sheet_path and report["suspects"]:
         by_name = {r["file"]: r["path"] for r in rows}
