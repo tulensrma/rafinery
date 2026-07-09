@@ -107,12 +107,28 @@ def test_suspicious_requires_exceeding_control_wander():
 
 def test_zero_baseline_change_is_not_dropped():
     # black_point 0 -> 20 is the classic haze signature; a zero baseline must
-    # not silently drop the metric (control halves stay 0 -> wander is 0%)
+    # not silently drop the metric (control halves stay 0 -> wander is 0%).
+    # The floored denominator keeps the delta finite: 100*20/max(0,1) = 2000%.
     rows = [_row(i, 1 + i, 0.0) for i in range(8)]
     rows += [_row(8 + i, 20 + i, 20.0) for i in range(4)]
     rep = analyze.compare(rows, datetime(2026, 1, 15))
     bp = [r for r in rep["test"][5.6]["rows"] if r["metric"] == "black_point"][0]
-    assert math.isinf(bp["delta_pct"]) and bp["delta_pct"] > 0
+    assert math.isfinite(bp["delta_pct"]) and bp["delta_pct"] == 2000.0
+    assert bp["suspicious"]
+
+
+def test_zero_baseline_control_wander_stays_finite():
+    # control wanders 0 -> 1 (small in absolute terms); a real test change
+    # (0.5 -> 20) must still be able to exceed it — an infinite control
+    # wander would mask every real change at that aperture
+    rows = [_row(i, 1 + i, 0.0 if i < 4 else 1.0) for i in range(8)]
+    rows += [_row(8 + i, 20 + i, 20.0) for i in range(4)]
+    rep = analyze.compare(rows, datetime(2026, 1, 15))
+    ctrl = [r for r in rep["control"][5.6]["rows"] if r["metric"] == "black_point"][0]
+    assert math.isfinite(ctrl["delta_pct"])  # 100*1/max(0,1) = 100%
+    bp = [r for r in rep["test"][5.6]["rows"] if r["metric"] == "black_point"][0]
+    # before median 0.5 -> after 20: 100*19.5/max(0.5,1) = 1950% > 100%
+    assert bp["delta_pct"] > ctrl["delta_pct"]
     assert bp["suspicious"]
 
 

@@ -12,17 +12,32 @@ import shutil
 import subprocess
 
 
+def _runnable(path: str) -> bool:
+    return os.path.isfile(path) and os.access(path, os.X_OK)
+
+
 def resolve_darktable(explicit: str | None = None) -> str:
     """Locate the darktable-cli binary.
 
     Order: explicit arg -> $RAFINERY_DARKTABLE -> PATH -> well-known locations.
-    Raises FileNotFoundError with install guidance if not found.
+    An explicitly chosen path that is missing or not executable is an error
+    (never silently fall through to a different binary than the user asked
+    for). Raises with install guidance if nothing is found.
     """
+    for label, cand in (
+        ("--darktable", explicit),
+        ("RAFINERY_DARKTABLE", os.environ.get("RAFINERY_DARKTABLE")),
+    ):
+        if cand:
+            if _runnable(cand):
+                return cand
+            problem = (
+                "is not an executable file"
+                if os.path.exists(cand)
+                else "does not exist"
+            )
+            raise RuntimeError(f"{label} points to {cand}, which {problem}")
     candidates = []
-    if explicit:
-        candidates.append(explicit)
-    if os.environ.get("RAFINERY_DARKTABLE"):
-        candidates.append(os.environ["RAFINERY_DARKTABLE"])
     found = shutil.which("darktable-cli")
     if found:
         candidates.append(found)
@@ -33,7 +48,7 @@ def resolve_darktable(explicit: str | None = None) -> str:
         "/opt/homebrew/bin/darktable-cli",
     ]
     for c in candidates:
-        if c and os.path.exists(c):
+        if _runnable(c):
             return c
     raise FileNotFoundError(
         "darktable-cli not found. Install darktable (https://www.darktable.org/"
@@ -66,9 +81,12 @@ def render(
         "--library",
         ":memory:",
     ]
-    proc = subprocess.run(
-        cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True
-    )
+    try:
+        proc = subprocess.run(
+            cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True
+        )
+    except OSError as e:  # deleted/replaced binary, exec-format error, ...
+        raise RuntimeError(f"could not run darktable-cli ({darktable}): {e}") from e
     if proc.returncode != 0:
         # surface the tail of stderr — darktable is chatty, the cause is last
         tail = [ln for ln in (proc.stderr or "").splitlines() if ln.strip()][-3:]

@@ -52,6 +52,22 @@ def output_names(raws: list[str]) -> dict[str, str]:
                 names[r] = stem + ".jpg"
             else:
                 names[r] = f"{stem}.{ext.lstrip('.').lower()}.jpg"
+
+    # disambiguation is per-group; pathological inputs (A.RAF + A.DNG +
+    # A.raf.NEF) can still collide across groups — refuse those up front
+    # rather than silently skipping a raw mid-run
+    by_out: dict[str, list[str]] = {}
+    for r, n in names.items():
+        by_out.setdefault(n.lower(), []).append(r)
+    clashes = [rs for rs in by_out.values() if len(rs) > 1]
+    if clashes:
+        detail = "; ".join(
+            f"{' + '.join(sorted(os.path.basename(r) for r in rs))} -> {names[min(rs)]}"
+            for rs in sorted(clashes, key=min)
+        )
+        raise ValueError(
+            f"output filename collision ({detail}); rename the offending raws"
+        )
     return names
 
 

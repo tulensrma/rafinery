@@ -51,6 +51,18 @@ DEGRADE_DIR = {
     "corner_center_ratio": -1,
     "lap_global": -1,
 }
+# floor for the %-change denominator: each metric's smallest meaningful
+# scale, so zero/near-zero baselines yield large-but-*finite* deltas that
+# stay comparable (an infinite control wander would mask any real change)
+PCT_FLOOR = {
+    "black_point": 1.0,  # one 8-bit luma level
+    "dark_p10": 1.0,
+    "dyn_range": 1.0,
+    "rms_contrast": 1.0,
+    "sat_mean": 0.01,
+    "corner_center_ratio": 0.01,
+    "lap_global": 1.0,
+}
 
 
 def _laplacian_var(gray: np.ndarray) -> float:
@@ -117,13 +129,12 @@ def _median(rows, key):
     return st.median(vals) if vals else float("nan")
 
 
-def _pct_change(ma: float, mb: float) -> float:
-    """Percent change with a defined zero baseline: 0 -> 0 is 0%, and any
-    move off a zero baseline is +/-inf so it is compared, not dropped (a
-    black_point going 0 -> 20 is a strong haze signal, not a non-event)."""
-    if ma == 0:
-        return 0.0 if mb == 0 else math.copysign(math.inf, mb)
-    return 100.0 * (mb - ma) / abs(ma)
+def _pct_change(metric: str, ma: float, mb: float) -> float:
+    """Percent change with the denominator floored at the metric's smallest
+    meaningful scale. A black_point going 0 -> 20 must register as a huge
+    (finite) change, not be dropped — and a control wander of 0 -> 1 must
+    stay small enough that a real test change can still exceed it."""
+    return 100.0 * (mb - ma) / max(abs(ma), PCT_FLOOR[metric])
 
 
 def _bucket(rows, ap, tol=0.15):
@@ -152,7 +163,7 @@ def compare(rows: list[dict], split_dt) -> dict:
             ma, mb = _median(a, m), _median(b, m)
             if math.isnan(ma) or math.isnan(mb):  # no finite data on a side
                 continue
-            dpct = _pct_change(ma, mb)
+            dpct = _pct_change(m, ma, mb)
             suspicious = dpct * DEGRADE_DIR[m] > 0 and abs(dpct) > 8
             if suspicious and wander is not None:
                 suspicious = m in wander and abs(dpct) > wander[m]

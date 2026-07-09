@@ -7,6 +7,7 @@ without darktable or exiftool installed.
 import glob
 import os
 
+import pytest
 from PIL import Image
 
 from rafinery import develop as develop_mod
@@ -34,6 +35,30 @@ def test_develop_renders_and_leaves_no_temp_files(tmp_path, monkeypatch):
     assert stats == {"rendered": 2, "skipped": 0, "failed": 0, "total": 2}
     assert sorted(os.listdir(out)) == ["IMG0.jpg", "IMG1.jpg"]
     assert not glob.glob(os.path.join(out, "*.part.jpg"))
+
+
+def test_output_names_rejects_cross_group_collisions():
+    # A.RAF/A.DNG disambiguate to A.raf.jpg/A.dng.jpg — but A.raf.NEF is a
+    # different stem group whose name A.raf.jpg collides with the first
+    with pytest.raises(ValueError, match="collision.*A.raf.jpg"):
+        develop_mod.output_names(["/x/A.RAF", "/x/A.DNG", "/x/A.raf.NEF"])
+
+
+def test_collision_aborts_before_any_rendering(tmp_path, monkeypatch):
+    src = tmp_path / "raws"
+    out = tmp_path / "out"
+    src.mkdir()
+    for name in ("A.RAF", "A.DNG", "A.raf.NEF"):
+        (src / name).write_bytes(b"raw")
+    monkeypatch.setattr(dt, "resolve_darktable", lambda p=None: "darktable-cli")
+
+    def must_not_render(*args, **kwargs):
+        raise AssertionError("render must not be reached on a collision")
+
+    monkeypatch.setattr(dt, "render", must_not_render)
+    with pytest.raises(ValueError, match="collision"):
+        develop_mod.develop(str(src), str(out), denoise=False)
+    assert not out.exists() or os.listdir(out) == []
 
 
 def test_duplicate_stems_get_distinct_outputs(tmp_path, monkeypatch):
