@@ -36,6 +36,19 @@ def test_develop_renders_and_leaves_no_temp_files(tmp_path, monkeypatch):
     assert not glob.glob(os.path.join(out, "*.part.jpg"))
 
 
+def test_duplicate_stems_get_distinct_outputs(tmp_path, monkeypatch):
+    src = tmp_path / "raws"
+    out = tmp_path / "out"
+    src.mkdir()
+    (src / "IMG001.RAF").write_bytes(b"raw")
+    (src / "IMG001.DNG").write_bytes(b"raw")
+    monkeypatch.setattr(dt, "resolve_darktable", lambda p=None: "darktable-cli")
+    monkeypatch.setattr(dt, "render", _fake_render)
+    stats = develop_mod.develop(str(src), str(out), denoise=False)
+    assert stats["rendered"] == 2 and stats["skipped"] == 0
+    assert sorted(os.listdir(out)) == ["IMG001.dng.jpg", "IMG001.raf.jpg"]
+
+
 def test_develop_skips_existing_outputs(tmp_path, monkeypatch):
     src, out = _setup(tmp_path, monkeypatch)
     os.makedirs(out)

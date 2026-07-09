@@ -26,7 +26,7 @@ JPEGs to a separate output folder.
 
 ## Requirements
 
-- Python ≥ 3.10 with `numpy` and `Pillow`
+- Python ≥ 3.11 with `numpy` and `Pillow`
 - [**darktable**](https://www.darktable.org/install/) (provides `darktable-cli`)
 - [**exiftool**](https://exiftool.org/) — optional, for copying EXIF (dates,
   camera, exposure) into the output and for ISO-gated denoise. Without it,

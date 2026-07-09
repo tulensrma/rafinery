@@ -83,10 +83,14 @@ def iso_map(raws: list[str]) -> dict[str, int]:
 def copy_metadata(src: str, dst: str) -> None:
     """Copy all metadata from `src` (the raw) into `dst` (the rendered JPEG),
     forcing Orientation=1 because darktable bakes rotation into the pixels.
+
+    No-op without exiftool (graceful degradation), but if exiftool *is*
+    present and fails, raises RuntimeError so the caller does not promote a
+    JPEG that violates the metadata/Orientation invariant.
     """
     if not HAVE_EXIFTOOL:
         return
-    subprocess.run(
+    proc = subprocess.run(
         [
             "exiftool",
             "-TagsFromFile",
@@ -97,6 +101,12 @@ def copy_metadata(src: str, dst: str) -> None:
             "-q",
             dst,
         ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
     )
+    if proc.returncode != 0:
+        detail = (proc.stderr or "").strip().splitlines()
+        raise RuntimeError(
+            f"exiftool failed copying metadata to {dst}: "
+            f"{detail[-1] if detail else f'exit code {proc.returncode}'}"
+        )

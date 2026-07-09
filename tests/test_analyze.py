@@ -1,5 +1,6 @@
 """Tests for analyze metrics and comparison. numpy/Pillow only."""
 
+import math
 from datetime import datetime
 
 import numpy as np
@@ -102,6 +103,30 @@ def test_suspicious_requires_exceeding_control_wander():
     rep2 = analyze.compare(rows2, datetime(2026, 1, 15))
     bp2 = [r for r in rep2["test"][5.6]["rows"] if r["metric"] == "black_point"][0]
     assert bp2["suspicious"]
+
+
+def test_zero_baseline_change_is_not_dropped():
+    # black_point 0 -> 20 is the classic haze signature; a zero baseline must
+    # not silently drop the metric (control halves stay 0 -> wander is 0%)
+    rows = [_row(i, 1 + i, 0.0) for i in range(8)]
+    rows += [_row(8 + i, 20 + i, 20.0) for i in range(4)]
+    rep = analyze.compare(rows, datetime(2026, 1, 15))
+    bp = [r for r in rep["test"][5.6]["rows"] if r["metric"] == "black_point"][0]
+    assert math.isinf(bp["delta_pct"]) and bp["delta_pct"] > 0
+    assert bp["suspicious"]
+
+
+def test_nan_metrics_are_excluded_not_propagated():
+    # flat images make corner_center_ratio NaN; it must drop out of the
+    # sections and contribute nothing (not NaN) to suspect scores
+    rows = [_row(i, 1 + i, 5.0) for i in range(8)]
+    rows += [_row(8 + i, 20 + i, 6.0) for i in range(4)]
+    for r in rows:
+        r["corner_center_ratio"] = float("nan")
+    rep = analyze.compare(rows, datetime(2026, 1, 15))
+    metrics = [r["metric"] for r in rep["test"][5.6]["rows"]]
+    assert "corner_center_ratio" not in metrics
+    assert rep["suspects"] and all(math.isfinite(s["score"]) for s in rep["suspects"])
 
 
 def test_no_control_baseline_means_no_suspicion():

@@ -16,7 +16,7 @@ a separate output directory.
 
 ## Tech stack
 
-- Python ≥ 3.10, `numpy`, `Pillow` (only runtime deps)
+- Python ≥ 3.11, `numpy`, `Pillow` (only runtime deps)
 - External tools invoked as subprocesses:
   - **darktable** (`darktable-cli`) — required for `develop`/`preview`
   - **exiftool** — optional; enables metadata copy and `analyze --split`

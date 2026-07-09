@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import csv as csvmod
 import glob
+import math
 import os
 import statistics as st
 from collections.abc import Callable
@@ -110,8 +111,19 @@ def image_metrics(path: str) -> dict:
 
 
 def _median(rows, key):
-    vals = [r[key] for r in rows if r.get(key) is not None]
+    """Median of the *finite* values (flat/degenerate images can yield NaN
+    metrics, e.g. corner_center_ratio with a zero-detail centre)."""
+    vals = [r[key] for r in rows if r.get(key) is not None and math.isfinite(r[key])]
     return st.median(vals) if vals else float("nan")
+
+
+def _pct_change(ma: float, mb: float) -> float:
+    """Percent change with a defined zero baseline: 0 -> 0 is 0%, and any
+    move off a zero baseline is +/-inf so it is compared, not dropped (a
+    black_point going 0 -> 20 is a strong haze signal, not a non-event)."""
+    if ma == 0:
+        return 0.0 if mb == 0 else math.copysign(math.inf, mb)
+    return 100.0 * (mb - ma) / abs(ma)
 
 
 def _bucket(rows, ap, tol=0.15):
@@ -138,9 +150,9 @@ def compare(rows: list[dict], split_dt) -> dict:
         out = []
         for m in METRICS:
             ma, mb = _median(a, m), _median(b, m)
-            if not ma:
+            if math.isnan(ma) or math.isnan(mb):  # no finite data on a side
                 continue
-            dpct = 100.0 * (mb - ma) / abs(ma)
+            dpct = _pct_change(ma, mb)
             suspicious = dpct * DEGRADE_DIR[m] > 0 and abs(dpct) > 8
             if suspicious and wander is not None:
                 suspicious = m in wander and abs(dpct) > wander[m]
@@ -194,7 +206,9 @@ def compare(rows: list[dict], split_dt) -> dict:
             continue
         score = 0.0
         for m in METRICS:
-            vals = [x[m] for x in ba]
+            vals = [x[m] for x in ba if math.isfinite(x[m])]
+            if not vals or not math.isfinite(r[m]):
+                continue  # NaN metrics contribute nothing, not NaN scores
             mu, sd = st.mean(vals), (st.pstdev(vals) or 1e-6)
             score += ((r[m] - mu) / sd) * DEGRADE_DIR[m]
         scored.append(

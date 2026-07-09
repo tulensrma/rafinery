@@ -7,12 +7,16 @@ name = "rafinery"
 version = "0.1.0"
 description = "Batch-develop raw photos into a punchy, hand-tune-ready JPEG baseline (darktable + a scriptable grade)."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "Mikko Eerola" }]
 keywords = ["raw", "darktable", "fujifilm", "photography", "batch", "jpeg"]
 classifiers = [
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "License :: OSI Approved :: MIT License",
     "Topic :: Multimedia :: Graphics",
     "Environment :: Console",

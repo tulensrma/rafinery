@@ -66,6 +66,13 @@ def render(
         "--library",
         ":memory:",
     ]
-    subprocess.run(
-        cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    proc = subprocess.run(
+        cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True
     )
+    if proc.returncode != 0:
+        # surface the tail of stderr — darktable is chatty, the cause is last
+        tail = [ln for ln in (proc.stderr or "").splitlines() if ln.strip()][-3:]
+        raise RuntimeError(
+            f"darktable-cli failed on {os.path.basename(raw)} "
+            f"(exit {proc.returncode})" + (":\n  " + "\n  ".join(tail) if tail else "")
+        )

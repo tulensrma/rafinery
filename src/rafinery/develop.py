@@ -32,6 +32,29 @@ def find_raws(src: str) -> list[str]:
     return sorted(seen)
 
 
+def output_names(raws: list[str]) -> dict[str, str]:
+    """Map each raw path to a unique output JPEG basename.
+
+    Same-stem raws (IMG001.RAF + IMG001.DNG) would otherwise collide on
+    IMG001.jpg and silently lose one output; such stems get the raw extension
+    folded into the name (IMG001.raf.jpg, IMG001.dng.jpg). Stems are grouped
+    case-insensitively because the output filesystem may be too.
+    """
+    groups: dict[str, list[str]] = {}
+    for r in raws:
+        stem = os.path.splitext(os.path.basename(r))[0]
+        groups.setdefault(stem.lower(), []).append(r)
+    names: dict[str, str] = {}
+    for group in groups.values():
+        for r in group:
+            stem, ext = os.path.splitext(os.path.basename(r))
+            if len(group) == 1:
+                names[r] = stem + ".jpg"
+            else:
+                names[r] = f"{stem}.{ext.lstrip('.').lower()}.jpg"
+    return names
+
+
 def develop(
     src: str,
     out_dir: str,
@@ -49,6 +72,7 @@ def develop(
         raise ValueError(f"unknown level {level!r}; choose from {list(grade.LEVELS)}")
     dtbin = dt.resolve_darktable(darktable)
     raws = find_raws(src)
+    names = output_names(raws)
     os.makedirs(out_dir, exist_ok=True)
     isos = meta.iso_map(raws) if denoise else {}
     params = grade.LEVELS[level]
@@ -56,8 +80,8 @@ def develop(
     stats = {"rendered": 0, "skipped": 0, "failed": 0, "total": len(raws)}
     try:
         for i, raw in enumerate(raws, 1):
-            stem = os.path.splitext(os.path.basename(raw))[0]
-            out_jpg = os.path.join(out_dir, stem + ".jpg")
+            stem = os.path.splitext(names[raw])[0]  # unique; shown in progress
+            out_jpg = os.path.join(out_dir, names[raw])
             if os.path.exists(out_jpg):
                 stats["skipped"] += 1
                 if on_progress:
