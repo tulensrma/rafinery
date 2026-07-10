@@ -94,6 +94,8 @@ def develop(
     params = grade.LEVELS[level]
     config_dir = tempfile.mkdtemp(prefix="rafinery-dt-")
     stats = {"rendered": 0, "skipped": 0, "failed": 0, "total": len(raws)}
+    umask = os.umask(0)  # read-and-restore; mkstemp files are 0600 otherwise
+    os.umask(umask)
     try:
         for i, raw in enumerate(raws, 1):
             stem = os.path.splitext(names[raw])[0]  # unique; shown in progress
@@ -104,29 +106,39 @@ def develop(
                     on_progress(i, len(raws), stem, "skip")
                 continue
             iso = isos.get(raw, 0)
-            # Write to a temp name and rename only after the save *and* the
-            # metadata stamp succeed, so an interrupted run never leaves a
-            # partial JPEG that a resume would skip as complete.
-            part = os.path.join(out_dir, stem + ".part.jpg")
+            # Write to a uniquely named temp in out_dir and rename only after
+            # the save *and* the metadata stamp succeed, so an interrupted run
+            # never leaves a partial JPEG that a resume would skip as complete.
+            # The random dotfile name cannot collide with any final output
+            # (find_raws never picks hidden files, so no output starts with
+            # "."), is safe under concurrent runs, and the cleanup below can
+            # only ever remove this iteration's own file.
+            fd, part = tempfile.mkstemp(
+                dir=out_dir, prefix=".rafinery-", suffix=".part.jpg"
+            )
+            os.close(fd)
+            os.chmod(part, 0o666 & ~umask)  # survives the rename to out_jpg
             ok = False
-            for attempt in range(2):
-                try:
-                    with tempfile.TemporaryDirectory() as td:
-                        base = os.path.join(td, stem + ".png")
-                        dt.render(dtbin, raw, base, config_dir)
-                        img = Image.open(base)
-                        grade.grade(img, params, iso).save(
-                            part, quality=95, subsampling=0
-                        )
-                    meta.copy_metadata(raw, part)
-                    os.replace(part, out_jpg)
-                    ok = True
-                    break
-                except Exception:
-                    if attempt == 0:
-                        continue
-            if not ok and os.path.exists(part):
-                os.remove(part)
+            try:
+                for attempt in range(2):
+                    try:
+                        with tempfile.TemporaryDirectory() as td:
+                            base = os.path.join(td, stem + ".png")
+                            dt.render(dtbin, raw, base, config_dir)
+                            img = Image.open(base)
+                            grade.grade(img, params, iso).save(
+                                part, quality=95, subsampling=0
+                            )
+                        meta.copy_metadata(raw, part)
+                        os.replace(part, out_jpg)
+                        ok = True
+                        break
+                    except Exception:
+                        if attempt == 0:
+                            continue
+            finally:
+                if os.path.exists(part):
+                    os.remove(part)
             if ok:
                 stats["rendered"] += 1
                 if on_progress:

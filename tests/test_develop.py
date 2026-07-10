@@ -61,6 +61,22 @@ def test_collision_aborts_before_any_rendering(tmp_path, monkeypatch):
     assert not out.exists() or os.listdir(out) == []
 
 
+def test_temp_name_cannot_clobber_another_raws_output(tmp_path, monkeypatch):
+    # a.part.dng's FINAL output is a.part.jpg; with a deterministic
+    # <stem>.part.jpg temp scheme, a.rw2's TEMP path would be that same
+    # file and its promotion would destroy a.part.dng's render
+    src = tmp_path / "raws"
+    out = tmp_path / "out"
+    src.mkdir()
+    (src / "a.part.dng").write_bytes(b"raw")
+    (src / "a.rw2").write_bytes(b"raw")
+    monkeypatch.setattr(dt, "resolve_darktable", lambda p=None: "darktable-cli")
+    monkeypatch.setattr(dt, "render", _fake_render)
+    stats = develop_mod.develop(str(src), str(out), denoise=False)
+    assert stats["rendered"] == 2 and stats["failed"] == 0
+    assert sorted(os.listdir(out)) == ["a.jpg", "a.part.jpg"]
+
+
 def test_duplicate_stems_get_distinct_outputs(tmp_path, monkeypatch):
     src = tmp_path / "raws"
     out = tmp_path / "out"
