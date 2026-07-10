@@ -98,6 +98,25 @@ def test_develop_skips_existing_outputs(tmp_path, monkeypatch):
     assert stats["skipped"] == 1 and stats["rendered"] == 1
 
 
+def test_temp_creation_failure_is_a_per_file_failure(tmp_path, monkeypatch):
+    # disk-full (etc.) while reserving the temp must count that file as
+    # failed and move on — never abort the batch (module invariant)
+    src, out = _setup(tmp_path, monkeypatch)
+    real = develop_mod._reserve_temp
+    calls = {"n": 0}
+
+    def flaky(out_dir):
+        calls["n"] += 1
+        if calls["n"] <= 2:  # both attempts for the first raw
+            raise OSError("disk full")
+        return real(out_dir)
+
+    monkeypatch.setattr(develop_mod, "_reserve_temp", flaky)
+    stats = develop_mod.develop(src, out, denoise=False)
+    assert stats == {"rendered": 1, "skipped": 0, "failed": 1, "total": 2}
+    assert os.listdir(out) == ["IMG1.jpg"]
+
+
 def test_failed_file_leaves_no_partial_output(tmp_path, monkeypatch):
     src, out = _setup(tmp_path, monkeypatch, n_raws=1)
 

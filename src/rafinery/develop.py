@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import glob
 import os
+import secrets
 import shutil
 import tempfile
 from collections.abc import Callable
@@ -71,6 +72,23 @@ def output_names(raws: list[str]) -> dict[str, str]:
     return names
 
 
+def _reserve_temp(out_dir: str) -> str:
+    """Create (and so reserve) a uniquely named hidden temp file in out_dir.
+
+    O_EXCL guarantees uniqueness even across concurrent runs, and the 0o666
+    mode gets the process umask applied by the kernel — the promoted JPEG
+    ends up with normal file permissions, no chmod or umask() dance needed.
+    """
+    while True:
+        path = os.path.join(out_dir, f".rafinery-{secrets.token_hex(8)}.part.jpg")
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666)
+        except FileExistsError:
+            continue
+        os.close(fd)
+        return path
+
+
 def develop(
     src: str,
     out_dir: str,
@@ -94,8 +112,6 @@ def develop(
     params = grade.LEVELS[level]
     config_dir = tempfile.mkdtemp(prefix="rafinery-dt-")
     stats = {"rendered": 0, "skipped": 0, "failed": 0, "total": len(raws)}
-    umask = os.umask(0)  # read-and-restore; mkstemp files are 0600 otherwise
-    os.umask(umask)
     try:
         for i, raw in enumerate(raws, 1):
             stem = os.path.splitext(names[raw])[0]  # unique; shown in progress
@@ -112,16 +128,16 @@ def develop(
             # The random dotfile name cannot collide with any final output
             # (find_raws never picks hidden files, so no output starts with
             # "."), is safe under concurrent runs, and the cleanup below can
-            # only ever remove this iteration's own file.
-            fd, part = tempfile.mkstemp(
-                dir=out_dir, prefix=".rafinery-", suffix=".part.jpg"
-            )
-            os.close(fd)
-            os.chmod(part, 0o666 & ~umask)  # survives the rename to out_jpg
+            # only ever remove this iteration's own file. Temp creation lives
+            # INSIDE the attempt boundary: its failure (disk full, perms) is a
+            # counted per-file failure, never an aborted batch.
             ok = False
+            part = None
             try:
                 for attempt in range(2):
                     try:
+                        if part is None:
+                            part = _reserve_temp(out_dir)
                         with tempfile.TemporaryDirectory() as td:
                             base = os.path.join(td, stem + ".png")
                             dt.render(dtbin, raw, base, config_dir)
@@ -137,7 +153,7 @@ def develop(
                         if attempt == 0:
                             continue
             finally:
-                if os.path.exists(part):
+                if part is not None and os.path.exists(part):
                     os.remove(part)
             if ok:
                 stats["rendered"] += 1
